@@ -1,6 +1,10 @@
 import './style.css'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 
 // ============================================================
 // Scene Setup
@@ -18,7 +22,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true 
 renderer.setSize(sizes.width, sizes.height)
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 renderer.toneMapping = THREE.ACESFilmicToneMapping
-renderer.toneMappingExposure = 1.2
+renderer.toneMappingExposure = 1.0
 
 const controls = new OrbitControls(camera, canvas)
 controls.enableDamping = true
@@ -79,28 +83,119 @@ const earthMaterial = new THREE.MeshPhongMaterial({
     emissiveMap: earthNightMap,
     emissive: new THREE.Color(0xffffff),
     emissiveIntensity: 0.4,
-    specular: new THREE.Color(0x333333),
-    shininess: 15,
+    specular: new THREE.Color(0x000000),
+    shininess: 0,
 })
 const earth = new THREE.Mesh(earthGeometry, earthMaterial)
 scene.add(earth)
 
-// Atmosphere glow
-const atmosphereGeometry = new THREE.SphereGeometry(EARTH_RADIUS * 1.015, 64, 64)
-const atmosphereMaterial = new THREE.MeshPhongMaterial({
-    color: 0x4488ff,
+// Fresnel Atmosphere Shader
+const atmosphereVertexShader = /* glsl */ `
+    varying vec3 vNormal;
+    varying vec3 vWorldPosition;
+    void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+    }
+`
+
+const atmosphereFragmentShader = /* glsl */ `
+    uniform vec3 uColor;
+    uniform vec3 uColor2;
+    uniform float uIntensity;
+    uniform float uPower;
+    uniform vec3 uSunDirection;
+    varying vec3 vNormal;
+    varying vec3 vWorldPosition;
+
+    void main() {
+        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+        float fresnel = 1.0 - dot(viewDir, vNormal);
+        fresnel = pow(fresnel, uPower);
+
+        // Sun-facing side is brighter
+        float sunFacing = dot(vNormal, uSunDirection) * 0.5 + 0.5;
+        sunFacing = pow(sunFacing, 0.6);
+
+        vec3 color = mix(uColor2, uColor, sunFacing);
+        float alpha = fresnel * uIntensity * (0.5 + sunFacing * 0.5);
+
+        gl_FragColor = vec4(color, alpha);
+    }
+`
+
+const sunDirection = new THREE.Vector3(5, 3, 5).normalize()
+
+const atmosphereGeometry = new THREE.SphereGeometry(EARTH_RADIUS * 1.04, 64, 64)
+const atmosphereMaterial = new THREE.ShaderMaterial({
+    vertexShader: atmosphereVertexShader,
+    fragmentShader: atmosphereFragmentShader,
+    uniforms: {
+        uColor: { value: new THREE.Color(0x4ca6ff) },
+        uColor2: { value: new THREE.Color(0x1a3a6e) },
+        uIntensity: { value: 0.5 },
+        uPower: { value: 5.0 },
+        uSunDirection: { value: sunDirection },
+    },
     transparent: true,
-    opacity: 0.08,
     side: THREE.FrontSide,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
 })
 const atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial)
 scene.add(atmosphere)
 
+// Outer atmosphere halo (larger, softer glow for bloom to catch)
+const outerAtmoVertexShader = /* glsl */ `
+    varying vec3 vNormal;
+    varying vec3 vWorldPosition;
+    void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+    }
+`
+
+const outerAtmoFragmentShader = /* glsl */ `
+    uniform vec3 uColor;
+    uniform float uIntensity;
+    uniform float uPower;
+    varying vec3 vNormal;
+    varying vec3 vWorldPosition;
+
+    void main() {
+        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+        float fresnel = 1.0 - dot(viewDir, vNormal);
+        fresnel = pow(fresnel, uPower);
+        float alpha = fresnel * uIntensity;
+        gl_FragColor = vec4(uColor, alpha);
+    }
+`
+
+const outerAtmoGeometry = new THREE.SphereGeometry(EARTH_RADIUS * 1.08, 64, 64)
+const outerAtmoMaterial = new THREE.ShaderMaterial({
+    vertexShader: outerAtmoVertexShader,
+    fragmentShader: outerAtmoFragmentShader,
+    uniforms: {
+        uColor: { value: new THREE.Color(0x3388ff) },
+        uIntensity: { value: 0.15 },
+        uPower: { value: 7.0 },
+    },
+    transparent: true,
+    side: THREE.BackSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+})
+const outerAtmosphere = new THREE.Mesh(outerAtmoGeometry, outerAtmoMaterial)
+scene.add(outerAtmosphere)
+
 // ============================================================
 // Lighting
 // ============================================================
-const sunLight = new THREE.DirectionalLight(0xffffff, 2.0)
+const sunLight = new THREE.DirectionalLight(0xffffff, 1.5)
 sunLight.position.set(5, 3, 5)
 scene.add(sunLight)
 
@@ -316,6 +411,25 @@ setInterval(fetchISSPosition, 5000)
 setInterval(fetchCrew, 300000)
 
 // ============================================================
+// Post-processing (Bloom)
+// ============================================================
+const composer = new EffectComposer(renderer)
+
+const renderPass = new RenderPass(scene, camera)
+composer.addPass(renderPass)
+
+const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(sizes.width, sizes.height),
+    0.3,   // strength
+    0.2,   // radius
+    0.85   // threshold - high so only bright emissive objects bloom
+)
+composer.addPass(bloomPass)
+
+const outputPass = new OutputPass()
+composer.addPass(outputPass)
+
+// ============================================================
 // Resize
 // ============================================================
 window.addEventListener('resize', () => {
@@ -324,6 +438,7 @@ window.addEventListener('resize', () => {
     camera.aspect = sizes.width / sizes.height
     camera.updateProjectionMatrix()
     renderer.setSize(sizes.width, sizes.height)
+    composer.setSize(sizes.width, sizes.height)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 })
 
@@ -340,17 +455,24 @@ function animate() {
     // Slow Earth rotation
     earth.rotation.y = elapsed * 0.02
     atmosphere.rotation.y = elapsed * 0.02
+    outerAtmosphere.rotation.y = elapsed * 0.02
 
     // ISS glow pulsing
     if (issGlowMaterial) {
-        issGlowMaterial.opacity = 0.3 + Math.sin(elapsed * 3) * 0.2
+        issGlowMaterial.opacity = 0.4 + Math.sin(elapsed * 3) * 0.3
     }
+    // ISS dot brightness pulse (bloom will pick this up)
+    issDotMaterial.color.setRGB(
+        1.0,
+        0.2 + Math.sin(elapsed * 4) * 0.1,
+        0.15 + Math.sin(elapsed * 4) * 0.1
+    )
 
     // Stars subtle twinkle
     stars.rotation.y = elapsed * 0.001
 
     controls.update()
-    renderer.render(scene, camera)
+    composer.render()
 }
 
 animate()
