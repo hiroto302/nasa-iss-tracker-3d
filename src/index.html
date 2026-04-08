@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ISS Tracker - 3D Earth</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+  </head>
+  <body>
+    <canvas id="webgl"></canvas>
+
+    <!-- Info Panel -->
+    <div id="info-panel">
+      <div class="panel-header">
+        <span class="status-dot"></span>
+        <h1>ISS TRACKER</h1>
+      </div>
+      <div class="panel-data">
+        <div class="data-row">
+          <span class="label">LAT</span>
+          <span class="value" id="lat">--</span>
+        </div>
+        <div class="data-row">
+          <span class="label">LON</span>
+          <span class="value" id="lon">--</span>
+        </div>
+        <div class="data-row">
+          <span class="label">ALT</span>
+          <span class="value" id="alt">408 km</span>
+        </div>
+        <div class="data-row">
+          <span class="label">SPEED</span>
+          <span class="value" id="speed">27,600 km/h</span>
+        </div>
+      </div>
+      <div class="panel-footer">
+        <span id="timestamp">Last update: --</span>
+      </div>
+    </div>
+
+    <!-- Crew Info -->
+    <div id="crew-panel">
+      <div class="crew-header">
+        <span>CREW ON BOARD</span>
+        <span class="crew-count" id="crew-count">--</span>
+      </div>
+      <ul id="crew-list"></ul>
+    </div>
+
+    <!-- Controls hint -->
+    <div id="controls-hint">
+      Drag to rotate &middot; Scroll to zoom
+    </div>
+
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
